@@ -1,0 +1,40 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local runtime data (root-anchored so src/fund_monitor/data/ is tracked)
+/data/
+/*.db
+/*.db-*
+/*.sqlite
+/*.sqlite3
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+
+# OS
+.DS_Store
+Thumbs.db
+.agent_secrets.json
+
+# Local deliverables
+/round8_patches/
+/*.zip
+/live_screenshot.png
+/logs/
+
+# Offline package bundle for Docker (shipped in the zip, not in git)
+/wheels/

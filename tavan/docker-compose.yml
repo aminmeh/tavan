@@ -1,0 +1,59 @@
+# fund_monitor with Docker Compose.
+#   docker compose up -d --build      start (the smoke test runs automatically once)
+#   docker compose logs -f app        follow the app log
+#   docker compose logs smoke         result of the start-up test
+# Settings and secrets: .env (copy from .env.example). Open http://127.0.0.1:8000
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        # Set these in .env to install packages through a mirror (e.g. Nexus).
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-}
+        PIP_TIMEOUT: ${PIP_TIMEOUT:-300}
+        PIP_RETRIES: ${PIP_RETRIES:-10}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+    image: fund-monitor:latest
+    container_name: fund-monitor
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8000"
+      FUND_MONITOR_DB: /app/data/fund_monitor.db
+      AGENT_SECRETS_FILE: /app/data/.agent_secrets.json
+      LOG_FILE: /app/logs/fund_monitor.log
+      ENABLE_SCHEDULERS: ${ENABLE_SCHEDULERS:-1}
+      TZ: Asia/Tehran
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    volumes:
+      - db-data:/app/data              # the database lives in a Docker volume
+      - ./logs:/app/logs               # log files on the host, easy to share
+      - ./data:/seed:ro                # optional: first start imports ./data/fund_monitor.db
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"]
+      interval: 20s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  # Start-up test: waits until the app is healthy, checks every page and API,
+  # writes logs/smoke_report.txt and exits (0 = all good, 1 = something failed).
+  smoke:
+    image: fund-monitor:latest
+    pull_policy: never          # built locally by the app service, never pulled
+    depends_on:
+      app:
+        condition: service_healthy
+    entrypoint: ["python", "scripts/smoke_test.py"]
+    command: ["--base-url", "http://app:8000", "--report", "/app/logs/smoke_report.txt"]
+    env_file: .env
+    volumes:
+      - ./logs:/app/logs
+    restart: "no"
+
+volumes:
+  db-data:

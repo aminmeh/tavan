@@ -1,0 +1,321 @@
+--- a/src/fund_monitor/agent/store.py
++++ b/src/fund_monitor/agent/store.py
+@@ -4,6 +4,7 @@
+ import datetime as dt
+ import json
+ import sqlite3
++from collections.abc import Iterator
+ from contextlib import contextmanager
+ from pathlib import Path
+ from typing import Any
+@@ -100,8 +101,26 @@
+         self.close()
+
+     @contextmanager
+-    def transaction(self):
+-        yield
++    def transaction(self) -> Iterator[None]:
++        """Atomic block. Nested calls use SAVEPOINTs; the outermost RELEASE commits.
++
++        The connection runs with ``isolation_level=None`` (autocommit), so nothing is
++        committed implicitly in the middle of a block. Never call ``executescript`` or
++        ``self._conn.commit()`` inside a transaction: both commit early.
++        """
++        name = f"sp{self._tx_depth}"
++        self._conn.execute(f"SAVEPOINT {name}")
++        self._tx_depth += 1
++        try:
++            yield
++        except BaseException:
++            self._conn.execute(f"ROLLBACK TO {name}")
++            self._conn.execute(f"RELEASE {name}")
++            raise
++        else:
++            self._conn.execute(f"RELEASE {name}")
++        finally:
++            self._tx_depth -= 1
+
+     # -- settings ------------------------------------------------------------
+     def get_settings(self) -> dict[str, Any]:
+@@ -139,21 +158,6 @@
+             )
+         return sid
+
+-    def _ensure_session_outside_tx(self, name: str) -> int:
+-        """Called from __init__ before the transaction machinery is ready."""
+-        cur = self._conn.execute("SELECT id FROM agent_sessions WHERE name = ?", (name,))
+-        row = cur.fetchone()
+-        if row:
+-            return int(row["id"])
+-        cur = self._conn.execute(
+-            "INSERT INTO agent_sessions (name, created_at) VALUES (?, ?)", (name, _now())
+-        )
+-        sid = int(cur.lastrowid or 0)
+-        self._conn.execute(
+-            "INSERT INTO paper_wallet (session_id, cash_rial) VALUES (?, 0)", (sid,)
+-        )
+-        return sid
+-
+     def list_sessions(self) -> list[dict[str, Any]]:
+         return [dict(r) for r in self._conn.execute("SELECT * FROM agent_sessions ORDER BY id")]
+
+--- a/src/fund_monitor/live/analysis.py
++++ b/src/fund_monitor/live/analysis.py
+@@ -1,6 +1,7 @@
+ """Live analysis engine: structured groups with values + Persian status labels."""
+ from __future__ import annotations
+
++import datetime as dt
+ from typing import Any
+
+ import numpy as np
+@@ -10,7 +11,8 @@
+ from fund_monitor.analysis import signals
+ from fund_monitor.analysis.flow import analyze_flow
+ from fund_monitor.config import Config, FundConfig
+-from fund_monitor.dates import gregorian_int_to_jalali, parse_date_to_gregorian_int
++from fund_monitor.dates import TEHRAN_TZ, gregorian_int_to_jalali, parse_date_to_gregorian_int
++from fund_monitor.market_rules import load_market_rules, valid_change_pct
+ from fund_monitor.risk.stoploss import build_stop_report
+ from fund_monitor.tracking.pct_alerts import compute_pct_change
+
+@@ -45,6 +47,40 @@
+     return df[["high", "low", "close", "volume"]].copy()
+
+
++
++def previous_close(snapshot: dict[str, Any], df: pd.DataFrame, today: int | None = None) -> float | None:
++    """Yesterday's closing price for the daily change.
++
++    During the session today's bar is not in the stored daily frame yet, so the
++    second-to-last stored close is the close of *two* days ago (the old bug that
++    showed +8.84 % instead of +2.72 %). Order of preference:
++    1. ``prev_close`` from the live quote (TSETMC priceYesterday);
++    2. the last stored raw close when its date is before today;
++    3. the second-to-last stored close (today's bar already stored).
++    """
++    snap_prev = snapshot.get("prev_close")
++    if snap_prev:
++        try:
++            value = float(snap_prev)
++        except (TypeError, ValueError):
++            value = 0.0
++        if value > 0:
++            return value
++    if df is None or df.empty:
++        return None
++    raw = df["close"] if "close" in df.columns else df.get("adj_close")
++    if raw is None:
++        return None
++    raw = raw.dropna()
++    if raw.empty:
++        return None
++    if today is None:
++        today = int(dt.datetime.now(TEHRAN_TZ).strftime("%Y%m%d"))
++    last_date = int(df["date"].iloc[-1]) if "date" in df.columns else today
++    if last_date < today:
++        return float(raw.iloc[-1])
++    return float(raw.iloc[-2]) if len(raw) >= 2 else None
++
+ def build_live_analysis(
+     snapshot: dict[str, Any],
+     df: pd.DataFrame,
+@@ -71,8 +107,10 @@
+     data_ts = int(df["date"].iloc[-1])
+
+     price = snapshot.get("price") or _last(close)
+-    prev_close = float(close.iloc[-2]) if len(close) >= 2 else None
+-    change_pct = (price / prev_close - 1) * 100 if (price and prev_close) else None
++    prev_close = previous_close(snapshot, df)
++    raw_change = (price / prev_close - 1) * 100 if (price and prev_close) else None
++    change_pct = valid_change_pct(price, prev_close, load_market_rules(config)) if raw_change is not None else None
++    change_invalid = raw_change is not None and change_pct is None
+     snap_pct = compute_pct_change(df, fund.start_date)
+     pct_since_start = snap_pct.pct_change if snap_pct else None
+
+@@ -272,6 +310,8 @@
+         "ins_code": fund.ins_code,
+         "price": price,
+         "change_pct": change_pct,
++        "prev_close": prev_close,
++        "change_invalid": change_invalid,
+         "pct_since_start": pct_since_start,
+         "stale": stale,
+         "available": True,
+--- a/tests/test_agent_core.py
++++ b/tests/test_agent_core.py
+@@ -123,12 +123,15 @@
+
+
+ # -- guard -------------------------------------------------------------------
+-def _snap(verdict="خرید قوی", score=40, confidence=0.9, features=None):
++def _snap(verdict="خرید قوی", score=40, confidence=0.9, features=None, signal_confidence=80.0):
+     return {
+         "symbol": "X", "ins_code": "X", "price": 100.0, "close": 100.0,
+         "limit_up": 104.0, "limit_down": 96.0,
+         "features": features or {},
+-        "analysis": {"verdict": verdict, "score": score, "confidence": confidence},
++        "analysis": {
++            "verdict": verdict, "score": score, "confidence": confidence,
++            "data_coverage": confidence, "signal_confidence": signal_confidence,
++        },
+         "flow": {"label": "ورود"},
+     }
+
+@@ -151,11 +154,28 @@
+     stale = apply_guard(Decision(fund="X", action="BUY", quantity=10, confidence=90),
+                         _snap(), None, _wallet(), cfg, [], GuardContext(stale=True))
+     assert stale.vetoed
+-    low = apply_guard(Decision(fund="X", action="BUY", quantity=10, confidence=10),
+-                      _snap(), None, _wallet(), cfg, [], GuardContext())
++    low = apply_guard(Decision(fund="X", action="BUY", quantity=10, confidence=90),
++                      _snap(signal_confidence=10), None, _wallet(), cfg, [], GuardContext())
+     assert low.vetoed
+
+
++def test_guard_veto_low_data_coverage():
++    cfg = AgentConfig()
++    low = apply_guard(Decision(fund="X", action="BUY", quantity=10, confidence=90),
++                      _snap(confidence=0.1), None, _wallet(), cfg, [], GuardContext())
++    assert low.vetoed
++
++
++def test_guard_exit_not_blocked_by_low_confidence():
++    cfg = AgentConfig()
++    wallet = _wallet()
++    position = {"quantity": 50, "avg_cost": 100.0}
++    res = apply_guard(Decision(fund="X", action="SELL", quantity=50, confidence=5),
++                      _snap(signal_confidence=1), position, wallet, cfg, [],
++                      GuardContext(trades_today=999))
++    assert not res.vetoed
++
++
+ def test_guard_no_shorting():
+     cfg = AgentConfig()
+     result = apply_guard(Decision(fund="X", action="SELL", quantity=10, confidence=90),
+@@ -164,7 +184,7 @@
+
+
+ def test_guard_shrinks_buy_and_adds_stop():
+-    cfg = AgentConfig.model_validate({"max_order_value_pct": 10, "max_position_pct": 20, "min_confidence": 0, "min_data_coverage": 0})
++    cfg = AgentConfig.model_validate({"max_order_value_pct": 10, "max_position_pct": 20})
+     result = apply_guard(
+         Decision(fund="X", action="BUY", quantity=100000, confidence=90),
+         _snap(), None, _wallet(10_000_000), cfg, [], GuardContext(),
+@@ -176,7 +196,7 @@
+
+
+ def test_guard_skill_forbids_buy():
+-    cfg = AgentConfig.model_validate({"min_confidence": 0, "min_data_coverage": 0})
++    cfg = AgentConfig.model_validate({})
+     skill = parse_skill(
+         "---\nname: s\ndescription: d\nrules:\n  forbid_buy_when: [\"thick_sell_wall\"]\n---\nx"
+     )
+--- a/tests/test_store_transactions.py
++++ b/tests/test_store_transactions.py
+@@ -0,0 +1,69 @@
++"""AgentStore transactions must be atomic and nestable (SAVEPOINT based)."""
++from __future__ import annotations
++
++import shutil
++import sqlite3
++from pathlib import Path
++
++import pytest
++
++from fund_monitor.agent.store import AgentStore
++
++
++def _trade_count(store: AgentStore, sid: int) -> int:
++    return int(store._conn.execute(
++        "SELECT COUNT(*) FROM paper_trades WHERE session_id = ?", (sid,)).fetchone()[0])
++
++
++def test_tx_rollback_leaves_nothing(tmp_path):
++    with AgentStore(tmp_path / "a.db") as store:
++        sid = store.default_session_id
++        store.set_cash(sid, 1_000_000)
++        with pytest.raises(RuntimeError), store.transaction():
++            store.set_cash(sid, 1)
++            store.save_position(sid, "X", "X", quantity=10, avg_cost=100.0)
++            raise RuntimeError("crash between steps")
++        assert store.get_cash(sid) == 1_000_000
++        assert store.get_position(sid, "X") is None
++        assert _trade_count(store, sid) == 0
++
++
++def test_tx_nested_commit_and_inner_rollback(tmp_path):
++    with AgentStore(tmp_path / "b.db") as store:
++        sid = store.default_session_id
++        with store.transaction():
++            store.set_cash(sid, 500)
++            with pytest.raises(ValueError), store.transaction():
++                store.set_cash(sid, 7)
++                raise ValueError("inner")
++            # the inner failure is rolled back, the outer block continues
++            assert store.get_cash(sid) == 500
++            store.set_cash(sid, 600)
++        assert store.get_cash(sid) == 600
++        assert store._tx_depth == 0
++        assert not store._conn.in_transaction
++
++
++def test_tx_committed_data_visible_to_other_connection(tmp_path):
++    db = tmp_path / "c.db"
++    with AgentStore(db) as store:
++        sid = store.default_session_id
++        with store.transaction():
++            store.set_cash(sid, 42)
++        other = sqlite3.connect(db)
++        try:
++            row = other.execute("SELECT cash_rial FROM paper_wallet WHERE session_id = ?", (sid,)).fetchone()
++        finally:
++            other.close()
++        assert row[0] == 42
++
++
++def test_schema_init_twice_on_existing_db(tmp_path):
++    src = Path(__file__).resolve().parents[1] / "data" / "fund_monitor.db"
++    db = tmp_path / "copy.db"
++    if src.exists():
++        shutil.copy(src, db)
++    for _ in range(2):
++        with AgentStore(db) as store:
++            assert store.default_session_id > 0
++            assert not store._conn.in_transaction
+--- a/tests/test_live_change_pct.py
++++ b/tests/test_live_change_pct.py
+@@ -0,0 +1,33 @@
++"""Daily change % must use yesterday's close (regression: +8.84 % shown instead of +2.72 %)."""
++from __future__ import annotations
++
++import pandas as pd
++
++from fund_monitor.live.analysis import previous_close
++from fund_monitor.market_rules import MarketRules, valid_change_pct
++
++# Real rows for اهرم (20261108..20261110); live price on 20261111 09:55 was 91691.
++DF = pd.DataFrame({
++    "date": [20261108, 20261109, 20261110],
++    "close": [81284.0, 84243.0, 89264.0],
++})
++
++
++def test_uses_last_close_when_today_not_stored():
++    prev = previous_close({"price": 91691.0}, DF, today=20261111)
++    assert prev == 89264.0
++    change = valid_change_pct(91691.0, prev, MarketRules())
++    assert change is not None and round(change, 2) == 2.72
++
++
++def test_live_quote_prev_close_wins():
++    assert previous_close({"price": 91691.0, "prev_close": 89264.0}, DF, today=20261111) == 89264.0
++
++
++def test_today_bar_already_stored():
++    assert previous_close({"price": 89264.0}, DF, today=20261110) == 84243.0
++
++
++def test_old_buggy_value_is_rejected_as_impossible():
++    # +8.84 % is outside the ±6 % band -> treated as invalid data, not shown.
++    assert valid_change_pct(91691.0, 84243.0, MarketRules()) is None

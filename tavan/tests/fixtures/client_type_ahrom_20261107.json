@@ -1,0 +1,18 @@
+{
+  "clientType": {
+    "recDate": 20261107,
+    "insCode": "17914401175772326",
+    "buy_I_Volume": 126496915.0,
+    "buy_N_Volume": 18195316.0,
+    "buy_I_Value": 9883469982885.0,
+    "buy_N_Value": 1420449987566.0,
+    "buy_N_Count": 34,
+    "sell_I_Volume": 118005258.0,
+    "buy_I_Count": 2887.0,
+    "sell_N_Volume": 26686973.0,
+    "sell_I_Value": 9211322834471.0,
+    "sell_N_Value": 2092597135980.0,
+    "sell_N_Count": 25,
+    "sell_I_Count": 3464
+  }
+}

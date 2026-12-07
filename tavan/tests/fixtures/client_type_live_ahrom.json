@@ -1,0 +1,14 @@
+{
+  "clientType": {
+    "buy_I_Volume": 35252604.0,
+    "buy_N_Volume": 20120051.0,
+    "buy_DDD_Volume": 0.0,
+    "buy_CountI": 926,
+    "buy_CountN": 14,
+    "buy_CountDDD": 0,
+    "sell_I_Volume": 44988246.0,
+    "sell_N_Volume": 10384409.0,
+    "sell_CountI": 1399,
+    "sell_CountN": 11
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "closingPriceInfo": {
+    "instrumentState": {
+      "idn": 0,
+      "dEven": 0,
+      "hEven": 0,
+      "insCode": null,
+      "lVal18AFC": null,
+      "lVal30": null,
+      "cEtaval": "A ",
+      "realHeven": 0,
+      "underSupervision": 0,
+      "cEtavalTitle": "مجاز"
+    },
+    "instrument": null,
+    "lastHEven": 61119,
+    "finalLastDate": 20261109,
+    "nvt": 0.0,
+    "mop": 0,
+    "pRedTran": 0.0,
+    "thirtyDayClosingHistory": null,
+    "priceChange": 0.0,
+    "priceMin": 0.0,
+    "priceMax": 0.0,
+    "priceYesterday": 84243.0,
+    "priceFirst": 0.0,
+    "last": false,
+    "id": 0,
+    "insCode": "0",
+    "dEven": 20261110,
+    "hEven": 61119,
+    "pClosing": 84243.0,
+    "iClose": false,
+    "yClose": false,
+    "pDrCotVal": 86161.0,
+    "zTotTran": 0.0,
+    "qTotTran5J": 0.0,
+    "qTotCap": 0.0
+  }
+}

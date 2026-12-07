@@ -1,0 +1,235 @@
+# fund_monitor configuration
+# Secrets (Telegram token, chat id) belong in .env, never here.
+
+app:
+  timezone: Asia/Tehran
+  database_path: data/fund_monitor.db
+  log_level: INFO
+  log_file: null            # e.g. data/fund_monitor.log to also log to a file
+
+api:
+  base_url: https://cdn.tsetmc.com/api
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+  timeout_seconds: 30
+  retries: 3
+  backoff_base_seconds: 1.0
+  rate_limit_delay_seconds: 0.5
+  # Endpoint templates. {ins_code} / {term} are substituted. Edit here if TSETMC changes paths.
+  endpoints:
+    search: "Instrument/GetInstrumentSearch/{term}"
+    daily: "ClosingPrice/GetClosingPriceDailyList/{ins_code}/0"
+    info: "ClosingPrice/GetClosingPriceInfo/{ins_code}"
+    adjustments: "ClosingPrice/GetPriceAdjustList/{ins_code}"
+    share_change: "Instrument/GetInstrumentShareChange/{ins_code}"
+    etf: "Fund/GetETFByInsCode/{ins_code}"
+    client_type_history: "ClientType/GetClientTypeHistory/{ins_code}/{date}"
+    best_limits: "BestLimits/{ins_code}"
+    # NOT VERIFIED yet: empty = disabled, no request is made. Run
+    #   python scripts/probe_tsetmc.py   (or: docker compose exec app python scripts/probe_tsetmc.py)
+    # on a machine with an Iranian IP and paste only the lines it reports as VERIFIED.
+    # Candidate paths it tries are listed in the comments.
+    client_type_live: ""      # ClientType/GetClientType/{ins_code}/1/0
+    best_limits_history: ""   # BestLimits/{ins_code}/{date}
+    instrument_info: ""       # Instrument/GetInstrumentInfo/{ins_code}      (band: psGelStaMin/Max)
+    static_threshold: ""      # MarketData/GetStaticThreshold/{ins_code}/0  (band: psGelStaMin/Max)
+    trades: ""                # Trade/GetTrade/{ins_code}
+    trades_history: ""        # Trade/GetTradeHistory/{ins_code}/{date}/false
+    closing_price_daily: ""   # ClosingPrice/GetClosingPriceDaily/{ins_code}/{date}
+    index_history: ""         # Index/GetIndexB2History/{index_ins_code}
+    index_last_all: ""        # Index/GetIndexB1LastAll/All/1
+
+# Each fund: symbol is the TSETMC ticker (lVal18AFC). Use display_name for the Persian label.
+# An explicit ins_code overrides symbol resolution entirely.
+funds:
+  - symbol: اهرم
+    display_name: اهرم
+    start_date: "1404-06-01"      # Jalali (YYYY-MM-DD) or Gregorian (e.g. 2025-08-23)
+    thresholds: [-10, -20, 20, 40] # percent thresholds (negative = downside)
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null             # price, or use manual_stop_pct
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: توان
+    display_name: توان
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: شتاب
+    display_name: شتاب
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: جهش
+    display_name: جهش
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: موج
+    display_name: موج
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: بیدار
+    display_name: بیدار
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: نارنج اهرم
+    display_name: نارنج
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: دوایکس
+    display_name: دوایکس
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+  - symbol: پیشران
+    display_name: پیشران
+    start_date: "1404-06-01"
+    thresholds: [-10, -20, 20, 40]
+    up_threshold_pct: 20
+    down_threshold_pct: -20
+    manual_stop: null
+    manual_stop_pct: null
+    entry_price: null
+
+alerts:
+  rearm_margin_pct: 2.0           # reset a fired threshold once price returns inside band by this margin
+  notifiers: [console, bale]      # Bale (بله) is the default; "telegram" is optional
+  bale:
+    enabled: true
+    # Token and chat ids are read from .env: BALE_BOT_TOKEN, BALE_CHAT_IDS
+    chat_ids: []
+    base_url: https://tapi.bale.ai
+    timeout_seconds: 20
+    retries: 3
+
+telegram:
+  # Token and chat id are read from .env: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+  # Proxy is read from .env TELEGRAM_PROXY or set here (http:// or socks5://).
+  enabled: false
+  proxy: null
+
+scheduler:
+  morning_time: "09:00"
+  close_time: "12:45"
+  holidays: []                    # extra official holidays as Jalali YYYY-MM-DD strings
+
+analysis:
+  # Weights for the combined signal (see analysis/signals.py). Sum is normalised.
+  # A weight <= 0 disables that category.
+  limit_pct: 6.0                 # daily price-limit move (leveraged funds; see market_rules)
+  weights:
+    trend: 20
+    flow: 20
+    bubble: 15
+    momentum: 10
+    volume: 10
+    relative_strength: 10
+    volatility: 5
+    levels: 5
+    price_limit: 5
+    patterns: 5
+
+risk:
+  atr_multiplier: 2.0
+  swing_lookback: 20
+  percent_stop: 10.0
+  capital: null                   # for position sizing
+  risk_per_trade_pct: null        # e.g. 2.0 (percent of capital)
+
+web:
+  host: 127.0.0.1
+  port: 8000
+
+flow:
+  backfill_days: 120         # how many recent trading days of client-type data to fetch
+  window: 10                 # rolling window for price-flow divergence
+  zscore_window: 60          # window for the net-flow z-score
+  divergence_window: 10
+  alert_cooldown_days: 3     # min days between repeated flow alerts per fund
+  market_maker_discount: 0.3 # legal-side flow weight (market makers/fund managers)
+
+backtest:
+  round_trip_cost_pct: 0.5   # brokerage + tax, applied over entry+exit
+  slippage_pct: 0.1          # per side
+  train_ratio: 0.7           # first 70% in-sample, last 30% out-of-sample
+  buy_threshold: 15
+  sell_threshold: -15
+
+# Paper-trading AI agent (NO real orders). Secrets: AGENT_API_KEY in .env.
+agent:
+  enabled: false
+  mode: rule_based          # rule_based | llm
+  provider: openai_compatible  # openai_compatible | anthropic
+  base_url: https://api.openai.com/v1
+  model: gpt-4o-mini
+  temperature: 0.2
+  max_tokens: 800
+  timeout_seconds: 30
+  http_proxy: null
+  interval_minutes: 5
+  funds: []                 # empty = all configured funds
+  require_ta_agreement: true
+  max_position_pct: 20
+  max_order_value_pct: 15       # per-fund order cap (skills can only tighten it)
+  max_total_exposure_pct: 90    # trend regime: equal weight across eligible funds up to this total
+  bubble_buy_max_pct: 5         # no new BUY when price / NAV - 1 is above this (holding is allowed)
+  trailing_atr_mult: 3          # trailing stop = max(entry, highest close since entry) - 3 x ATR14
+  min_confidence: 55
+  daily_loss_limit_pct: 5
+  stop_cooldown_cycles: 3
+  max_trades_per_day: 20
+  # Fees and tax used by the paper broker live in the `market:` section below
+  # (fee_buy / fee_sell / sell_tax); the old fee_*_pct keys here were never used.
+  fallback_slippage_pct: 0.5
+  lot_size: 1
+  market_open: "09:00"
+  market_close: "12:30"
+  pre_open_start: "08:45"
+
+# Iranian market rules (single source of truth). NOT VERIFIED items are defaults.
+market:
+  leveraged_limit_pct: 6.0     # ±6% (prefer live static threshold when available)
+  pre_open: "08:45"
+  open: "09:00"
+  close: "12:30"
+  fee_buy: 0.00232             # verify with your broker
+  fee_sell: 0.002375           # verify with your broker
+  sell_tax: 0.0                # ETF units are tax-exempt
+  sale_proceeds_same_day: true # NOT VERIFIED
+  tick_size_tiers: [[0, 1]]    # NOT VERIFIED
+  max_fill_pct_of_day_volume: 5
+  max_order_value_pct: 15
+  max_daily_loss_pct: 5
+  cooldown_cycles: 3

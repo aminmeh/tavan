@@ -1,0 +1,77 @@
+[build-system]
+# setuptools >= 70.1 builds wheels by itself; no separate "wheel" package is needed
+# (keeps private mirrors such as Nexus down to one build dependency).
+requires = ["setuptools>=70.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fund-monitor"
+version = "0.1.0"
+description = "Monitor Iranian leveraged funds on TSETMC: alerts, technical analysis, stop-loss."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "fund_monitor" }]
+dependencies = [
+    "httpx>=0.27",
+    "pandas>=2.0,<3",
+    "numpy>=1.26",
+    "pydantic>=2.5",
+    "PyYAML>=6.0",
+    "python-dotenv>=1.0",
+    "APScheduler>=3.10",
+    "jdatetime>=4.1",
+]
+
+[project.optional-dependencies]
+indicators = ["ta>=0.11"]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8.0", "ruff>=0.5"]
+
+[project.scripts]
+fund-monitor = "fund_monitor.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+fund_monitor = ["web/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "live: tests that hit the real TSETMC network (skipped by default)",
+]
+
+[tool.pyright]
+typeCheckingMode = "basic"
+include = ["src"]
+reportMissingImports = "warning"
+reportMissingTypeStubs = "none"
+# pandas-stubs produce many false positives on Series/DataFrame indexing; relax
+# those rules for this pandas-heavy codebase while keeping real-error checks.
+reportUnknownMemberType = "none"
+reportUnknownArgumentType = "none"
+reportUnknownVariableType = "none"
+reportUnknownParameterType = "none"
+reportArgumentType = "none"
+reportAttributeAccessIssue = "none"
+reportReturnType = "none"
+reportOperatorIssue = "none"
+reportIndexIssue = "none"
+reportCallIssue = "none"
+reportAssignmentType = "none"
+reportGeneralTypeIssues = "none"
+reportOptionalOperand = "none"
+reportOptionalMemberAccess = "none"
+reportOptionalSubscript = "none"
+reportOptionalCall = "none"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+ignore = ["E501"]
